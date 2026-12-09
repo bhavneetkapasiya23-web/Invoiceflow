@@ -1,4 +1,4 @@
-import { CookieOptions, Response, Router } from 'express';
+import { CookieOptions, Request, Response, Router } from 'express';
 import { env } from '../../config/env';
 import { authLimiter } from '../../middleware/rateLimiters';
 import { requireAuth } from '../../middleware/requireAuth';
@@ -16,19 +16,22 @@ import {
 export const authRouter = Router();
 export const meRouter = Router();
 
-function refreshCookieOptions(): CookieOptions {
-  const isProd = env.nodeEnv === 'production';
+function refreshCookieOptions(req: Request): CookieOptions {
+  const isHttps =
+    req.secure ||
+    req.headers['x-forwarded-proto'] === 'https' ||
+    env.nodeEnv === 'production';
   return {
     httpOnly: true,
-    secure: isProd,
-    sameSite: isProd ? 'none' : 'lax',
+    secure: isHttps,
+    sameSite: isHttps ? 'none' : 'lax',
     maxAge: 7 * 24 * 60 * 60 * 1000,
     path: '/',
   };
 }
 
-function setRefreshCookie(res: Response, token: string): void {
-  res.cookie(REFRESH_COOKIE_NAME, token, refreshCookieOptions());
+function setRefreshCookie(req: Request, res: Response, token: string): void {
+  res.cookie(REFRESH_COOKIE_NAME, token, refreshCookieOptions(req));
 }
 
 authRouter.post(
@@ -37,7 +40,7 @@ authRouter.post(
   asyncHandler(async (req, res) => {
     const parsed = registerSchema.parse(req.body);
     const result = await registerUser(parsed);
-    setRefreshCookie(res, result.refreshToken);
+    setRefreshCookie(req, res, result.refreshToken);
     res.status(201).json({
       user: result.user,
       accessToken: result.accessToken,
@@ -51,7 +54,7 @@ authRouter.post(
   asyncHandler(async (req, res) => {
     const parsed = loginSchema.parse(req.body);
     const result = await loginUser(parsed);
-    setRefreshCookie(res, result.refreshToken);
+    setRefreshCookie(req, res, result.refreshToken);
     res.json({
       user: result.user,
       accessToken: result.accessToken,
@@ -65,7 +68,7 @@ authRouter.post(
   asyncHandler(async (req, res) => {
     const token = req.cookies?.[REFRESH_COOKIE_NAME] as string | undefined;
     const result = await refreshSession(token);
-    setRefreshCookie(res, result.refreshToken);
+    setRefreshCookie(req, res, result.refreshToken);
     res.json({
       user: result.user,
       accessToken: result.accessToken,
@@ -73,9 +76,9 @@ authRouter.post(
   }),
 );
 
-authRouter.post('/logout', (_req, res) => {
+authRouter.post('/logout', (req, res) => {
   res.clearCookie(REFRESH_COOKIE_NAME, {
-    ...refreshCookieOptions(),
+    ...refreshCookieOptions(req),
     maxAge: undefined,
   });
   res.json({ message: 'Logged out' });

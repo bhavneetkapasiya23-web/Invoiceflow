@@ -1,190 +1,579 @@
-import { useState } from 'react';
-import { Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
-import { FileText, Plus, Search } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  Ban,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Eye,
+  FileText,
+  MoreHorizontal,
+  Pencil,
+  Plus,
+  Search,
+  Send,
+  X,
+} from 'lucide-react';
 import { listClientsApi } from '../api/clients';
-import { listInvoicesApi } from '../api/invoices';
-import { EmptyState } from '../components/EmptyState';
-import { TableSkeleton } from '../components/Skeletons';
-import { StatusBadge } from '../components/StatusBadge';
-import { InvoiceStatus } from '../types';
+import { getApiErrorMessage } from '../api/http';
+import {
+  bulkSendInvoicesApi,
+  bulkVoidInvoicesApi,
+  InvoiceSortField,
+  listInvoicesApi,
+  sendInvoiceApi,
+  SortDirection,
+  voidInvoiceApi,
+} from '../api/invoices';
+import {
+  GLASS_SPRING,
+  GlassButton,
+  GlassCard,
+  GlassCheckbox,
+  GlassDialog,
+  GlassDropdown,
+  GlassInput,
+  GlassSelect,
+  GlassTabs,
+  InvoiceStatusBadge,
+  TableSkeleton,
+  useToast,
+} from '../components/glass';
+import { EmptyState, ErrorState, PageTransition } from '../components/StateViews';
+import { Invoice, InvoiceStatus } from '../types';
 import { formatDate, formatINR } from '../utils/format';
 
-const STATUS_OPTIONS: Array<{ value: '' | InvoiceStatus; label: string }> = [
-  { value: '', label: 'All Statuses' },
-  { value: 'DRAFT', label: 'Draft' },
-  { value: 'SENT', label: 'Sent' },
-  { value: 'PARTIALLY_PAID', label: 'Partially Paid' },
-  { value: 'PAID', label: 'Paid' },
-  { value: 'OVERDUE', label: 'Overdue' },
-  { value: 'VOID', label: 'Void' },
-];
+type StatusTabValue = 'ALL' | InvoiceStatus;
 
 export function InvoicesPage() {
-  const [status, setStatus] = useState<'' | InvoiceStatus>('');
-  const [clientId, setClientId] = useState('');
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+  const prefersReducedMotion = useReducedMotion();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const initialStatus = (searchParams.get('status') as StatusTabValue | null) || 'ALL';
+
+  const [statusTab, setStatusTab] = useState<StatusTabValue>(initialStatus);
   const [search, setSearch] = useState('');
+  const [clientId, setClientId] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [sortBy, setSortBy] = useState<InvoiceSortField>('issueDate');
+  const [sortDir, setSortDir] = useState<SortDirection>('desc');
   const [page, setPage] = useState(1);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [voidTarget, setVoidTarget] = useState<Invoice | null>(null);
 
   const clientsQuery = useQuery({
-    queryKey: ['clients', 'all-dropdown'],
-    queryFn: () => listClientsApi({ page: 1, limit: 100 }),
+    queryKey: ['clients', 'filter-options'],
+    queryFn: () => listClientsApi({ limit: 100 }),
   });
 
   const invoicesQuery = useQuery({
-    queryKey: ['invoices', { status, clientId, from, to, search, page }],
+    queryKey: [
+      'invoices',
+      { statusTab, search, clientId, fromDate, toDate, sortBy, sortDir, page },
+    ],
     queryFn: () =>
       listInvoicesApi({
-        status,
-        clientId: clientId || undefined,
-        from: from || undefined,
-        to: to || undefined,
-        search: search || undefined,
+        status: statusTab === 'ALL' ? '' : statusTab,
+        search,
+        clientId,
+        from: fromDate || undefined,
+        to: toDate || undefined,
+        sortBy,
+        sortDir,
         page,
-        limit: 10,
+        limit: 8,
       }),
   });
 
-  const items = invoicesQuery.data?.items ?? [];
+  const invalidateAll = () => {
+    queryClient.invalidateQueries({ queryKey: ['invoices'] });
+    queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+  };
+
+  const sendMutation = useMutation({
+    mutationFn: sendInvoiceApi,
+    onSuccess: (res) => {
+      toast({
+        title: `Invoice ${res.invoice.number} sent`,
+        description: `Delivered to ${res.invoice.client?.email ?? 'client'}.`,
+      });
+      invalidateAll();
+    },
+    onError: (err) => toast({ title: getApiErrorMessage(err), tone: 'error' }),
+  });
+
+  const voidMutation = useMutation({
+    mutationFn: voidInvoiceApi,
+    onSuccess: (inv) => {
+      setVoidTarget(null);
+      toast({ title: `Invoice ${inv.number} voided`, tone: 'info' });
+      invalidateAll();
+    },
+    onError: (err) => toast({ title: getApiErrorMessage(err), tone: 'error' }),
+  });
+
+  const bulkSendMutation = useMutation({
+    mutationFn: bulkSendInvoicesApi,
+    onSuccess: ({ sentCount }) => {
+      setSelectedIds([]);
+      toast({
+        title: sentCount > 0 ? `Sent ${sentCount} draft invoice${sentCount > 1 ? 's' : ''}` : 'No drafts in selection',
+        tone: sentCount > 0 ? 'success' : 'info',
+      });
+      invalidateAll();
+    },
+  });
+
+  const bulkVoidMutation = useMutation({
+    mutationFn: bulkVoidInvoicesApi,
+    onSuccess: ({ voidedCount }) => {
+      setSelectedIds([]);
+      toast({
+        title: voidedCount > 0 ? `Voided ${voidedCount} invoice${voidedCount > 1 ? 's' : ''}` : 'No eligible invoices to void',
+        tone: 'info',
+      });
+      invalidateAll();
+    },
+  });
+
+  const counts = invoicesQuery.data?.countsByStatus;
+  const items = useMemo(() => invoicesQuery.data?.items ?? [], [invoicesQuery.data?.items]);
   const pagination = invoicesQuery.data?.pagination;
 
+  const statusTabs: Array<{ value: StatusTabValue; label: string; count?: number }> = useMemo(
+    () => [
+      { value: 'ALL', label: 'All', count: counts?.ALL },
+      { value: 'DRAFT', label: 'Draft', count: counts?.DRAFT },
+      { value: 'SENT', label: 'Sent', count: counts?.SENT },
+      { value: 'PARTIALLY_PAID', label: 'Partially paid', count: counts?.PARTIALLY_PAID },
+      { value: 'PAID', label: 'Paid', count: counts?.PAID },
+      { value: 'OVERDUE', label: 'Overdue', count: counts?.OVERDUE },
+      { value: 'VOID', label: 'Void', count: counts?.VOID },
+    ],
+    [counts],
+  );
+
+  const clientOptions = useMemo(
+    () =>
+      (clientsQuery.data?.items ?? []).map((c) => ({
+        value: c.id,
+        label: `${c.name}${c.state ? ` (${c.state})` : ''}`,
+      })),
+    [clientsQuery.data?.items],
+  );
+
+  const toggleSort = (field: InvoiceSortField) => {
+    if (sortBy === field) {
+      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortBy(field);
+      setSortDir('desc');
+    }
+    setPage(1);
+  };
+
+  const renderSortIcon = (field: InvoiceSortField) => {
+    if (sortBy !== field) return <ArrowUpDown className="h-3.5 w-3.5 opacity-45" />;
+    return sortDir === 'asc' ? (
+      <ArrowUp className="h-3.5 w-3.5 text-accent-600" />
+    ) : (
+      <ArrowDown className="h-3.5 w-3.5 text-accent-600" />
+    );
+  };
+
+  const allOnPageSelected = items.length > 0 && items.every((i) => selectedIds.includes(i.id));
+  const someOnPageSelected = items.some((i) => selectedIds.includes(i.id)) && !allOnPageSelected;
+
+  const toggleSelectAll = (checked: boolean) => {
+    if (checked) {
+      setSelectedIds(Array.from(new Set([...selectedIds, ...items.map((i) => i.id)])));
+    } else {
+      const pageIds = new Set(items.map((i) => i.id));
+      setSelectedIds((prev) => prev.filter((id) => !pageIds.has(id)));
+    }
+  };
+
+  const toggleRow = (id: string, checked: boolean) => {
+    setSelectedIds((prev) =>
+      checked ? (prev.includes(id) ? prev : [...prev, id]) : prev.filter((x) => x !== id),
+    );
+  };
+
+  const handleStatusChange = (val: StatusTabValue) => {
+    setStatusTab(val);
+    setPage(1);
+    setSelectedIds([]);
+    if (val === 'ALL') {
+      searchParams.delete('status');
+    } else {
+      searchParams.set('status', val);
+    }
+    setSearchParams(searchParams, { replace: true });
+  };
+
+  const hasFilters = Boolean(search || clientId || fromDate || toDate || statusTab !== 'ALL');
+
+  const clearFilters = () => {
+    setSearch('');
+    setClientId('');
+    setFromDate('');
+    setToDate('');
+    handleStatusChange('ALL');
+  };
+
+  const copyPublicLink = async (inv: Invoice) => {
+    const url = `${window.location.origin}/pay/${inv.publicToken}`;
+    await navigator.clipboard.writeText(url);
+    toast({ title: 'Public link copied', description: `Share with ${inv.client?.name}` });
+  };
+
   return (
-    <div className="space-y-6">
+    <PageTransition className="space-y-5">
+      {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">Invoices</h1>
-          <p className="text-sm text-slate-500">Track drafts, sent bills, GST taxes, and payments</p>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Invoices</h1>
+          <p className="mt-1 text-sm text-slate-600">
+            Track GST invoices from draft to settlement across all states.
+          </p>
         </div>
-        <Link
-          to="/invoices/new"
-          className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500"
+        <GlassButton
+          variant="primary"
+          leftIcon={<Plus className="h-4 w-4" />}
+          onClick={() => navigate('/invoices/new')}
         >
-          <Plus className="h-4 w-4" /> New Invoice
-        </Link>
+          New invoice
+        </GlassButton>
       </div>
 
-      {/* Filters */}
-      <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:grid-cols-2 lg:grid-cols-5">
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
-              setPage(1);
-            }}
-            placeholder="Search # or client..."
-            className="w-full rounded-lg border border-slate-300 py-2 pl-9 pr-3 text-sm focus:border-indigo-500 focus:outline-none"
-          />
+      {/* Status Tabs */}
+      <GlassTabs
+        items={statusTabs}
+        value={statusTab}
+        onChange={handleStatusChange}
+        layoutId="invoices-status-tabs"
+        ariaLabel="Filter invoices by status"
+        size="sm"
+      />
+
+      {/* Filter Bar */}
+      <GlassCard variant="glass" padding="sm">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
+          <div className="md:col-span-4">
+            <GlassInput
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
+              placeholder="Search invoice # or client…"
+              aria-label="Search invoices"
+              leftSlot={<Search className="h-4 w-4" />}
+            />
+          </div>
+          <div className="md:col-span-3">
+            <GlassSelect
+              value={clientId}
+              onChange={(e) => {
+                setClientId(e.target.value);
+                setPage(1);
+              }}
+              options={clientOptions}
+              placeholder="All clients"
+              aria-label="Filter by client"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-2.5 md:col-span-4">
+            <GlassInput
+              type="date"
+              value={fromDate}
+              onChange={(e) => {
+                setFromDate(e.target.value);
+                setPage(1);
+              }}
+              aria-label="From issue date"
+            />
+            <GlassInput
+              type="date"
+              value={toDate}
+              onChange={(e) => {
+                setToDate(e.target.value);
+                setPage(1);
+              }}
+              aria-label="To issue date"
+            />
+          </div>
+          <div className="flex items-center justify-end md:col-span-1">
+            {hasFilters ? (
+              <GlassButton variant="ghost" size="sm" onClick={clearFilters}>
+                Reset
+              </GlassButton>
+            ) : null}
+          </div>
         </div>
+      </GlassCard>
 
-        <select
-          value={status}
-          onChange={(e) => {
-            setStatus(e.target.value as '' | InvoiceStatus);
-            setPage(1);
-          }}
-          className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
-        >
-          {STATUS_OPTIONS.map((opt) => (
-            <option key={opt.label} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
+      {/* Bulk Select Bar */}
+      <AnimatePresence>
+        {selectedIds.length > 0 ? (
+          <motion.div
+            initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -8 }}
+            animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
+            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
+            transition={GLASS_SPRING}
+            className="glass-surface-strong flex flex-wrap items-center justify-between gap-3 rounded-glass px-4 py-3"
+          >
+            <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+              <span className="tabular-money">{selectedIds.length}</span>
+              <span>{selectedIds.length === 1 ? 'invoice selected' : 'invoices selected'}</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <GlassButton
+                variant="secondary"
+                size="sm"
+                leftIcon={<Send className="h-3.5 w-3.5" />}
+                loading={bulkSendMutation.isPending}
+                onClick={() => bulkSendMutation.mutate(selectedIds)}
+              >
+                Send drafts
+              </GlassButton>
+              <GlassButton
+                variant="danger"
+                size="sm"
+                leftIcon={<Ban className="h-3.5 w-3.5" />}
+                loading={bulkVoidMutation.isPending}
+                onClick={() => bulkVoidMutation.mutate(selectedIds)}
+              >
+                Void selected
+              </GlassButton>
+              <button
+                type="button"
+                onClick={() => setSelectedIds([])}
+                aria-label="Clear selection"
+                className="flex h-9 w-9 items-center justify-center rounded-glass-sm text-slate-500 hover:bg-white/75 hover:text-slate-900"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
 
-        <select
-          value={clientId}
-          onChange={(e) => {
-            setClientId(e.target.value);
-            setPage(1);
-          }}
-          className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
-        >
-          <option value="">All Clients</option>
-          {(clientsQuery.data?.items ?? []).map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name}
-            </option>
-          ))}
-        </select>
-
-        <input
-          type="date"
-          value={from}
-          onChange={(e) => {
-            setFrom(e.target.value);
-            setPage(1);
-          }}
-          title="Issue date from"
-          className="rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
-        />
-
-        <input
-          type="date"
-          value={to}
-          onChange={(e) => {
-            setTo(e.target.value);
-            setPage(1);
-          }}
-          title="Issue date to"
-          className="rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
-        />
-      </div>
-
+      {/* Main List */}
       {invoicesQuery.isLoading ? (
-        <TableSkeleton rows={6} cols={6} />
+        <TableSkeleton rows={7} />
+      ) : invoicesQuery.isError ? (
+        <ErrorState
+          message={getApiErrorMessage(invoicesQuery.error)}
+          onRetry={() => invoicesQuery.refetch()}
+        />
       ) : items.length === 0 ? (
         <EmptyState
-          icon={FileText}
-          title="No invoices match your filters"
-          description="Create a new invoice or adjust your search criteria."
+          icon={<FileText className="h-5 w-5" />}
+          title={hasFilters ? 'No invoices match these filters' : 'No invoices yet'}
+          description={
+            hasFilters
+              ? 'Try clearing a filter or broadening your date range.'
+              : 'Create your first GST invoice with automatic CGST, SGST, or IGST calculation.'
+          }
           action={
-            <Link
-              to="/invoices/new"
-              className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white"
-            >
-              + New Invoice
-            </Link>
+            hasFilters ? (
+              <GlassButton variant="secondary" onClick={clearFilters}>
+                Clear filters
+              </GlassButton>
+            ) : (
+              <GlassButton variant="primary" onClick={() => navigate('/invoices/new')}>
+                New invoice
+              </GlassButton>
+            )
           }
         />
       ) : (
-        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-          <div className="overflow-x-auto">
+        <GlassCard variant="strong" padding="none" className="overflow-hidden">
+          {/* Desktop Table */}
+          <div className="hidden overflow-x-auto md:block">
             <table className="w-full text-left text-sm">
-              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+              <thead className="border-b border-slate-200/70 bg-white/55 text-xs font-medium text-slate-500">
                 <tr>
-                  <th className="px-6 py-3">Number</th>
-                  <th className="px-6 py-3">Client</th>
-                  <th className="px-6 py-3">Issue Date</th>
-                  <th className="px-6 py-3">Due Date</th>
-                  <th className="px-6 py-3">Status</th>
-                  <th className="px-6 py-3 text-right">Total</th>
-                  <th className="px-6 py-3 text-right">Balance</th>
+                  <th className="w-12 py-3 pl-4 pr-1">
+                    <GlassCheckbox
+                      checked={allOnPageSelected}
+                      indeterminate={someOnPageSelected}
+                      onChange={toggleSelectAll}
+                      ariaLabel="Select all invoices on page"
+                    />
+                  </th>
+                  <th className="px-3 py-3">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort('number')}
+                      className="inline-flex items-center gap-1 hover:text-slate-900"
+                    >
+                      Invoice # {renderSortIcon('number')}
+                    </button>
+                  </th>
+                  <th className="px-3 py-3">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort('client')}
+                      className="inline-flex items-center gap-1 hover:text-slate-900"
+                    >
+                      Client {renderSortIcon('client')}
+                    </button>
+                  </th>
+                  <th className="px-3 py-3">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort('issueDate')}
+                      className="inline-flex items-center gap-1 hover:text-slate-900"
+                    >
+                      Issued {renderSortIcon('issueDate')}
+                    </button>
+                  </th>
+                  <th className="px-3 py-3">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort('dueDate')}
+                      className="inline-flex items-center gap-1 hover:text-slate-900"
+                    >
+                      Due {renderSortIcon('dueDate')}
+                    </button>
+                  </th>
+                  <th className="px-3 py-3">Status</th>
+                  <th className="px-3 py-3 text-right">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort('total')}
+                      className="inline-flex items-center gap-1 hover:text-slate-900"
+                    >
+                      Total {renderSortIcon('total')}
+                    </button>
+                  </th>
+                  <th className="w-14 py-3 pl-2 pr-4 text-right">
+                    <span className="sr-only">Actions</span>
+                  </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-200/60">
                 {items.map((inv) => {
+                  const selected = selectedIds.includes(inv.id);
                   const balance = Math.max(0, inv.total - inv.amountPaid);
                   return (
-                    <tr key={inv.id} className="hover:bg-slate-50">
-                      <td className="px-6 py-3.5 font-semibold text-indigo-600">
-                        <Link to={`/invoices/${inv.id}`}>{inv.number}</Link>
+                    <tr
+                      key={inv.id}
+                      className={`transition-colors hover:bg-white/80 ${
+                        selected ? 'bg-accent-50/40' : ''
+                      }`}
+                    >
+                      <td className="py-3 pl-4 pr-1">
+                        <GlassCheckbox
+                          checked={selected}
+                          onChange={(c) => toggleRow(inv.id, c)}
+                          ariaLabel={`Select invoice ${inv.number}`}
+                        />
                       </td>
-                      <td className="px-6 py-3.5 text-slate-800">{inv.client?.name}</td>
-                      <td className="px-6 py-3.5 text-slate-500">{formatDate(inv.issueDate)}</td>
-                      <td className="px-6 py-3.5 text-slate-500">{formatDate(inv.dueDate)}</td>
-                      <td className="px-6 py-3.5">
-                        <StatusBadge status={inv.status} />
+                      <td className="px-3 py-3.5">
+                        <Link
+                          to={`/invoices/${inv.id}`}
+                          className="font-mono text-xs font-semibold text-slate-900 hover:text-accent-600"
+                        >
+                          {inv.number}
+                        </Link>
                       </td>
-                      <td className="px-6 py-3.5 text-right font-medium text-slate-900">
-                        {formatINR(inv.total)}
+                      <td className="px-3 py-3.5">
+                        <Link to={`/invoices/${inv.id}`} className="block min-w-0">
+                          <span className="block max-w-[210px] truncate font-medium text-slate-900">
+                            {inv.client?.name}
+                          </span>
+                          <span className="text-xs text-slate-500">
+                            {inv.client?.state || '—'} · {inv.igst > 0 ? 'IGST' : 'CGST+SGST'}
+                          </span>
+                        </Link>
                       </td>
-                      <td className="px-6 py-3.5 text-right font-semibold text-slate-700">
-                        {formatINR(balance)}
+                      <td className="px-3 py-3.5 text-xs text-slate-600 tabular-money">
+                        {formatDate(inv.issueDate)}
+                      </td>
+                      <td className="px-3 py-3.5 text-xs text-slate-600 tabular-money">
+                        {formatDate(inv.dueDate)}
+                      </td>
+                      <td className="px-3 py-3.5">
+                        <InvoiceStatusBadge status={inv.status} />
+                      </td>
+                      <td className="px-3 py-3.5 text-right tabular-money">
+                        <span className="block font-semibold text-slate-900">
+                          {formatINR(inv.total)}
+                        </span>
+                        {inv.status === 'PARTIALLY_PAID' ? (
+                          <span className="text-[11px] text-ambermuted-700">
+                            {formatINR(balance)} due
+                          </span>
+                        ) : null}
+                      </td>
+                      <td className="py-3 pl-2 pr-4 text-right">
+                        <GlassDropdown
+                          trigger={({ toggle, ariaProps }) => (
+                            <button
+                              type="button"
+                              onClick={toggle}
+                              aria-label={`Actions for ${inv.number}`}
+                              {...ariaProps}
+                              className="inline-flex h-9 w-9 items-center justify-center rounded-glass-sm text-slate-500 hover:bg-white hover:text-slate-900"
+                            >
+                              <MoreHorizontal className="h-4 w-4" />
+                            </button>
+                          )}
+                          items={[
+                            {
+                              id: 'view',
+                              label: 'View invoice',
+                              icon: <Eye className="h-4 w-4" />,
+                              onSelect: () => navigate(`/invoices/${inv.id}`),
+                            },
+                            ...(inv.status === 'DRAFT'
+                              ? [
+                                  {
+                                    id: 'edit',
+                                    label: 'Edit draft',
+                                    icon: <Pencil className="h-4 w-4" />,
+                                    onSelect: () => navigate(`/invoices/${inv.id}/edit`),
+                                  },
+                                  {
+                                    id: 'send',
+                                    label: 'Send to client',
+                                    icon: <Send className="h-4 w-4" />,
+                                    onSelect: () => sendMutation.mutate(inv.id),
+                                  },
+                                ]
+                              : [
+                                  {
+                                    id: 'copy-link',
+                                    label: 'Copy public link',
+                                    icon: <Copy className="h-4 w-4" />,
+                                    onSelect: () => copyPublicLink(inv),
+                                  },
+                                ]),
+                            ...(inv.status !== 'PAID' && inv.status !== 'VOID'
+                              ? [
+                                  {
+                                    id: 'void',
+                                    label: 'Void invoice',
+                                    icon: <Ban className="h-4 w-4" />,
+                                    danger: true,
+                                    onSelect: () => setVoidTarget(inv),
+                                  },
+                                ]
+                              : []),
+                          ]}
+                        />
                       </td>
                     </tr>
                   );
@@ -193,33 +582,105 @@ export function InvoicesPage() {
             </table>
           </div>
 
-          {pagination && pagination.totalPages > 1 ? (
-            <div className="flex items-center justify-between border-t border-slate-100 px-6 py-3 text-xs text-slate-600">
+          {/* Mobile Stacked Cards */}
+          <div className="divide-y divide-slate-200/60 md:hidden">
+            {items.map((inv) => {
+              const selected = selectedIds.includes(inv.id);
+              return (
+                <div key={inv.id} className="flex items-start gap-2.5 p-4">
+                  <GlassCheckbox
+                    checked={selected}
+                    onChange={(c) => toggleRow(inv.id, c)}
+                    ariaLabel={`Select ${inv.number}`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/invoices/${inv.id}`)}
+                    className="min-w-0 flex-1 text-left"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-xs font-semibold text-slate-900">
+                        {inv.number}
+                      </span>
+                      <InvoiceStatusBadge status={inv.status} />
+                    </div>
+                    <p className="mt-1 truncate text-sm font-semibold text-slate-900">
+                      {inv.client?.name}
+                    </p>
+                    <div className="mt-1.5 flex items-center justify-between text-xs text-slate-500">
+                      <span>Due {formatDate(inv.dueDate)}</span>
+                      <span className="tabular-money text-sm font-bold text-slate-900">
+                        {formatINR(inv.total)}
+                      </span>
+                    </div>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Pagination */}
+          {pagination ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/70 bg-white/45 px-5 py-3 text-xs text-slate-600">
               <span>
-                Page {pagination.page} of {pagination.totalPages} ({pagination.total} invoices)
+                Showing page <strong className="text-slate-900">{pagination.page}</strong> of{' '}
+                <strong className="text-slate-900">{pagination.totalPages}</strong> ·{' '}
+                <span className="tabular-money">{pagination.total}</span> invoices
               </span>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  disabled={page <= 1}
-                  onClick={() => setPage((p) => p - 1)}
-                  className="rounded-lg border border-slate-300 px-3 py-1 disabled:opacity-40"
+              <div className="flex items-center gap-2">
+                <GlassButton
+                  variant="secondary"
+                  size="sm"
+                  disabled={pagination.page <= 1}
+                  leftIcon={<ChevronLeft className="h-3.5 w-3.5" />}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
                 >
                   Previous
-                </button>
-                <button
-                  type="button"
-                  disabled={page >= pagination.totalPages}
+                </GlassButton>
+                <GlassButton
+                  variant="secondary"
+                  size="sm"
+                  disabled={pagination.page >= pagination.totalPages}
+                  rightIcon={<ChevronRight className="h-3.5 w-3.5" />}
                   onClick={() => setPage((p) => p + 1)}
-                  className="rounded-lg border border-slate-300 px-3 py-1 disabled:opacity-40"
                 >
                   Next
-                </button>
+                </GlassButton>
               </div>
             </div>
           ) : null}
-        </div>
+        </GlassCard>
       )}
-    </div>
+
+      {/* Confirm Void Dialog */}
+      <GlassDialog
+        open={Boolean(voidTarget)}
+        onClose={() => setVoidTarget(null)}
+        title={`Void invoice ${voidTarget?.number ?? ''}?`}
+        description="Voided invoices cannot be edited or paid. This action keeps the sequential number in your GST audit trail."
+        size="sm"
+        footer={
+          <>
+            <GlassButton variant="ghost" onClick={() => setVoidTarget(null)}>
+              Cancel
+            </GlassButton>
+            <GlassButton
+              variant="danger"
+              loading={voidMutation.isPending}
+              onClick={() => voidTarget && voidMutation.mutate(voidTarget.id)}
+            >
+              Void invoice
+            </GlassButton>
+          </>
+        }
+      >
+        <p className="text-sm text-slate-600">
+          Client: <strong className="text-slate-900">{voidTarget?.client?.name}</strong> · Total:{' '}
+          <strong className="tabular-money text-slate-900">
+            {voidTarget ? formatINR(voidTarget.total) : '—'}
+          </strong>
+        </p>
+      </GlassDialog>
+    </PageTransition>
   );
 }

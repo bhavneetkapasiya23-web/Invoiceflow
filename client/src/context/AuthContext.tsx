@@ -1,9 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { loginApi, logoutApi, refreshApi, registerApi } from '../api/auth';
-import { registerAuthExpiredHandler, setAccessToken } from '../api/http';
 import { User } from '../types';
 
-interface AuthContextValue {
+export interface AuthContextValue {
   user: User | null;
   isLoading: boolean;
   login: (email: string, password: string) => Promise<void>;
@@ -25,26 +24,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
-    registerAuthExpiredHandler(() => {
-      setUser(null);
-      setAccessToken(null);
-    });
-
     let cancelled = false;
     refreshApi()
       .then((res) => {
         if (!cancelled) setUser(res.user);
       })
       .catch(() => {
-        if (!cancelled) {
-          setAccessToken(null);
-          setUser(null);
-        }
+        if (!cancelled) setUser(null);
       })
       .finally(() => {
         if (!cancelled) setIsLoading(false);
       });
-
     return () => {
       cancelled = true;
     };
@@ -70,11 +60,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const logout = useCallback(async () => {
-    try {
-      await logoutApi();
-    } finally {
-      setUser(null);
-    }
+    await logoutApi();
+    setUser(null);
   }, []);
 
   return (
@@ -84,7 +71,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 }
 
-export function useAuth() {
+// eslint-disable-next-line react-refresh/only-export-components
+export function useAuth(): AuthContextValue {
   const ctx = useContext(AuthContext);
   if (!ctx) {
     throw new Error('useAuth must be used inside AuthProvider');

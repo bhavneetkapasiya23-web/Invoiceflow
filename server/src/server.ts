@@ -8,8 +8,8 @@ validateProdEnv();
 
 const app = createApp();
 
-const server = app.listen(env.port, () => {
-  console.log(`InvoiceFlow server running on http://localhost:${env.port} (${env.nodeEnv})`);
+const server = app.listen(env.port, '0.0.0.0', () => {
+  console.log(`InvoiceFlow server running on http://0.0.0.0:${env.port} (${env.nodeEnv})`);
 });
 
 const overdueTask = env.enableCron ? scheduleOverdueJob() : null;

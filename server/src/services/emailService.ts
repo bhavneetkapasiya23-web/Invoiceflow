@@ -27,17 +27,22 @@ async function getTransporter(): Promise<Transporter> {
     return cachedTransporter;
   }
 
-  const testAccount = await nodemailer.createTestAccount();
-  isEthereal = true;
-  cachedTransporter = nodemailer.createTransport({
-    host: testAccount.smtp.host,
-    port: testAccount.smtp.port,
-    secure: testAccount.smtp.secure,
-    auth: {
-      user: testAccount.user,
-      pass: testAccount.pass,
-    },
-  });
+  try {
+    const testAccount = await nodemailer.createTestAccount();
+    isEthereal = true;
+    cachedTransporter = nodemailer.createTransport({
+      host: testAccount.smtp.host,
+      port: testAccount.smtp.port,
+      secure: testAccount.smtp.secure,
+      auth: {
+        user: testAccount.user,
+        pass: testAccount.pass,
+      },
+    });
+  } catch {
+    console.warn('[Email] SMTP/Ethereal unavailable — using local JSON mail transport');
+    cachedTransporter = nodemailer.createTransport({ jsonTransport: true });
+  }
   return cachedTransporter;
 }
 

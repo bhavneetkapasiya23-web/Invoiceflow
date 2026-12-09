@@ -33,6 +33,9 @@ export const INDIAN_STATES = [
 
 export const GST_RATES = [0, 5, 12, 18, 28] as const;
 
+/** Standard 15-character Indian GSTIN format */
+export const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
+
 export function formatINR(paise: number): string {
   const negative = paise < 0;
   const formatted = new Intl.NumberFormat('en-IN', {
@@ -40,6 +43,21 @@ export function formatINR(paise: number): string {
     maximumFractionDigits: 2,
   }).format(Math.abs(paise) / 100);
   return `${negative ? '-' : ''}₹${formatted}`;
+}
+
+export function formatINRCompact(paise: number): string {
+  const rupees = paise / 100;
+  if (Math.abs(rupees) >= 1_00_00_000) {
+    return `₹${(rupees / 1_00_00_000).toFixed(2)} Cr`;
+  }
+  if (Math.abs(rupees) >= 1_00_000) {
+    return `₹${(rupees / 1_00_000).toFixed(2)} L`;
+  }
+  return new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: 'INR',
+    maximumFractionDigits: 0,
+  }).format(rupees);
 }
 
 export function formatDate(iso: string | Date): string {
@@ -63,9 +81,13 @@ export function paiseToRupees(paise: number): number {
   return Number((paise / 100).toFixed(2));
 }
 
-/**
- * Client-side preview matching server rounding rule (server remains the source of truth).
- */
+export function getGreeting(): string {
+  const hour = new Date().getHours();
+  if (hour < 12) return 'Good morning';
+  if (hour < 17) return 'Good afternoon';
+  return 'Good evening';
+}
+
 export function previewGst(
   businessState: string | null | undefined,
   clientState: string | null | undefined,
@@ -80,7 +102,7 @@ export function previewGst(
   let discountTotal = 0;
   let taxTotal = 0;
 
-  for (const item of items) {
+  const computedItems = items.map((item) => {
     const qty = Math.max(0, Math.floor(item.quantity || 0));
     const rate = Math.max(0, Math.round(item.ratePaise || 0));
     const discount = Math.max(0, Math.round(item.discountPaise || 0));
@@ -90,7 +112,8 @@ export function previewGst(
     subtotal += gross;
     discountTotal += discount;
     taxTotal += taxAmount;
-  }
+    return { taxable, taxAmount };
+  });
 
   const b = (businessState ?? '').trim().toLowerCase();
   const c = (clientState ?? '').trim().toLowerCase();
@@ -99,11 +122,12 @@ export function previewGst(
   const cgst = intra ? Math.floor(taxTotal / 2) : 0;
   const sgst = intra ? taxTotal - cgst : 0;
   const igst = intra ? 0 : taxTotal;
-  const taxableTotal = subtotal - discountTotal;
+  const taxableTotal = Math.max(0, subtotal - discountTotal);
   const total = taxableTotal + cgst + sgst + igst;
 
   return {
     taxType: intra ? ('CGST_SGST' as const) : ('IGST' as const),
+    isIntraState: intra,
     subtotal,
     discountTotal,
     taxableTotal,
@@ -111,5 +135,6 @@ export function previewGst(
     sgst,
     igst,
     total,
+    computedItems,
   };
 }

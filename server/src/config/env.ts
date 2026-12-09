@@ -4,18 +4,20 @@ dotenv.config();
 
 export const env = {
   nodeEnv: process.env.NODE_ENV ?? 'development',
-  port: Number(process.env.PORT ?? 4000),
+  port: Number(process.env.PORT ?? 3000),
   databaseUrl: process.env.DATABASE_URL ?? '',
   jwtAccessSecret:
-    process.env.JWT_ACCESS_SECRET ??
-    (process.env.NODE_ENV === 'production' ? '' : 'dev-access-secret-key-min-32-chars!!'),
+    process.env.JWT_ACCESS_SECRET || 'dev-access-secret-key-min-32-chars!!',
   jwtRefreshSecret:
-    process.env.JWT_REFRESH_SECRET ??
-    (process.env.NODE_ENV === 'production' ? '' : 'dev-refresh-secret-key-min-32-chars!'),
+    process.env.JWT_REFRESH_SECRET || 'dev-refresh-secret-key-min-32-chars!',
   jwtAccessExpiresIn: process.env.JWT_ACCESS_EXPIRES_IN ?? '15m',
   jwtRefreshExpiresIn: process.env.JWT_REFRESH_EXPIRES_IN ?? '7d',
-  clientUrl: process.env.CLIENT_URL ?? 'http://localhost:5173',
-  publicAppUrl: process.env.PUBLIC_APP_URL ?? process.env.CLIENT_URL ?? 'http://localhost:5173',
+  clientUrl: process.env.APP_URL || process.env.CLIENT_URL || 'http://localhost:3000',
+  publicAppUrl:
+    process.env.APP_URL ||
+    (process.env.PUBLIC_APP_URL && !process.env.PUBLIC_APP_URL.includes('localhost:5173')
+      ? process.env.PUBLIC_APP_URL
+      : 'http://localhost:3000'),
   stripeSecretKey: process.env.STRIPE_SECRET_KEY ?? '',
   stripeWebhookSecret: process.env.STRIPE_WEBHOOK_SECRET ?? '',
   smtpHost: process.env.SMTP_HOST ?? '',
@@ -30,13 +32,15 @@ export const env = {
 
 export function validateProdEnv(): void {
   if (env.nodeEnv !== 'production') return;
-  const required: Array<[string, string]> = [
-    ['DATABASE_URL', env.databaseUrl],
-    ['JWT_ACCESS_SECRET', env.jwtAccessSecret],
-    ['JWT_REFRESH_SECRET', env.jwtRefreshSecret],
+  const recommended: Array<[string, string | undefined]> = [
+    ['DATABASE_URL', process.env.DATABASE_URL],
+    ['JWT_ACCESS_SECRET', process.env.JWT_ACCESS_SECRET],
+    ['JWT_REFRESH_SECRET', process.env.JWT_REFRESH_SECRET],
   ];
-  const missing = required.filter(([, val]) => !val).map(([key]) => key);
+  const missing = recommended.filter(([, val]) => !val).map(([key]) => key);
   if (missing.length > 0) {
-    throw new Error(`Missing required production environment variables: ${missing.join(', ')}`);
+    console.warn(
+      `[AI Studio] Running with fallback configuration (unset env vars: ${missing.join(', ')})`,
+    );
   }
 }

@@ -1,0 +1,5 @@
+{
+  "name": "InvoiceFlow",
+  "description": "Full-stack GST-aware SaaS invoice and billing platform with client management, PDF generation, recurring invoices, and revenue analytics.",
+  "requestFramePermissions": []
+}

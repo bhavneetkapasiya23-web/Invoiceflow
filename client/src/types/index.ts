@@ -8,6 +8,10 @@ export type InvoiceStatus =
 
 export type Frequency = 'WEEKLY' | 'MONTHLY' | 'QUARTERLY' | 'YEARLY';
 
+export type DateRangePreset = '7D' | '30D' | '12M';
+
+export type PaymentMethod = 'stripe' | 'upi' | 'bank_transfer' | 'cash' | 'cheque' | 'other';
+
 export interface User {
   id: string;
   email: string;
@@ -19,6 +23,8 @@ export interface User {
   logoUrl: string | null;
   invoicePrefix: string;
   nextInvoiceSeq: number;
+  defaultDueDays: number;
+  defaultNotes: string | null;
   createdAt: string;
 }
 
@@ -32,25 +38,27 @@ export interface Client {
   state: string | null;
   createdAt: string;
   _count?: { invoices: number };
+  totalBilled?: number;
+  totalPaid?: number;
 }
 
 export interface InvoiceItem {
-  id?: string;
+  id: string;
   description: string;
   quantity: number;
-  rate: number; // paise
-  discount: number; // paise
-  gstRate: number;
-  taxable: number; // paise
-  taxAmount: number; // paise
+  rate: number; // integer paise
+  discount: number; // integer paise
+  gstRate: number; // 0 | 5 | 12 | 18 | 28
+  taxable: number; // integer paise
+  taxAmount: number; // integer paise
 }
 
 export interface Payment {
   id: string;
-  invoiceId?: string;
-  amount: number; // paise
-  method: string;
-  stripeSessionId?: string | null;
+  invoiceId: string;
+  amount: number; // integer paise
+  method: PaymentMethod;
+  reference?: string | null;
   paidAt: string;
 }
 
@@ -73,8 +81,9 @@ export interface Invoice {
   notes: string | null;
   publicToken: string;
   sentAt: string | null;
+  viewedAt: string | null;
   paidAt: string | null;
-  lastReminderAt?: string | null;
+  lastReminderAt: string | null;
   createdAt: string;
   client?: Pick<Client, 'id' | 'name' | 'email' | 'gstin' | 'address' | 'state'>;
   user?: Pick<
@@ -86,6 +95,7 @@ export interface Invoice {
 }
 
 export interface PublicInvoice {
+  id: string;
   number: string;
   status: InvoiceStatus;
   issueDate: string;
@@ -109,7 +119,15 @@ export interface PublicInvoice {
   >;
   client: Pick<Client, 'name' | 'email' | 'gstin' | 'address' | 'state'>;
   items: InvoiceItem[];
-  payments: Array<Pick<Payment, 'amount' | 'method' | 'paidAt'>>;
+  payments: Array<Pick<Payment, 'id' | 'amount' | 'method' | 'paidAt'>>;
+}
+
+export interface RecurringTemplateItem {
+  description: string;
+  quantity: number;
+  rate: number; // paise
+  discount: number; // paise
+  gstRate: number;
 }
 
 export interface RecurringInvoice {
@@ -124,13 +142,7 @@ export interface RecurringInvoice {
     dueInDays: number;
     notes?: string | null;
     autoSend: boolean;
-    items: Array<{
-      description: string;
-      quantity: number;
-      rate: number;
-      discount?: number;
-      gstRate: number;
-    }>;
+    items: RecurringTemplateItem[];
   };
   client?: Pick<Client, 'id' | 'name' | 'email' | 'state'>;
   _count?: { invoices: number };
@@ -141,13 +153,20 @@ export interface DashboardSummary {
   outstandingAmount: number;
   overdueAmount: number;
   paidThisMonth: number;
+  trends: {
+    revenuePct: number;
+    outstandingPct: number;
+    overdueCount: number;
+    paidMonthPct: number;
+  };
   countsByStatus: Record<InvoiceStatus, number>;
 }
 
 export interface RevenueMonthPoint {
   month: string;
   label: string;
-  revenue: number;
+  revenue: number; // paise
+  invoiceCount: number;
 }
 
 export interface TopClient {
@@ -159,6 +178,16 @@ export interface TopClient {
   totalBilled: number;
   totalPaid: number;
   outstanding: number;
+}
+
+export interface NotificationItem {
+  id: string;
+  title: string;
+  detail: string;
+  timeAgo: string;
+  invoiceId?: string;
+  tone: 'sage' | 'amber' | 'rose' | 'accent';
+  read: boolean;
 }
 
 export interface Pagination {

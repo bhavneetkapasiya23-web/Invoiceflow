@@ -1,6 +1,32 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { z } from 'zod';
+import { PaymentMethod } from '../types';
 import { formatINR, paiseToRupees, rupeesToPaise } from '../utils/format';
-import { Modal } from './Modal';
+import { GlassButton, GlassDialog, GlassInput, GlassSelect } from './glass';
+
+const METHOD_OPTIONS = [
+  { value: 'upi', label: 'UPI' },
+  { value: 'bank_transfer', label: 'NEFT / IMPS / Bank transfer' },
+  { value: 'stripe', label: 'Online card / Stripe' },
+  { value: 'cash', label: 'Cash' },
+  { value: 'cheque', label: 'Cheque' },
+  { value: 'other', label: 'Other' },
+];
+
+interface RecordPaymentModalProps {
+  open: boolean;
+  onClose: () => void;
+  balanceDuePaise: number;
+  onSubmit: (payload: {
+    amount: number;
+    method: PaymentMethod;
+    reference?: string;
+  }) => Promise<void>;
+  isSaving: boolean;
+  error?: string | null;
+}
 
 export function RecordPaymentModal({
   open,
@@ -9,92 +35,109 @@ export function RecordPaymentModal({
   onSubmit,
   isSaving,
   error,
-}: {
-  open: boolean;
-  onClose: () => void;
-  balanceDuePaise: number;
-  onSubmit: (payload: {
-    amount: number;
-    method: 'cash' | 'bank_transfer' | 'upi' | 'cheque' | 'other';
-  }) => Promise<void>;
-  isSaving: boolean;
-  error?: string | null;
-}) {
-  const [amountRupees, setAmountRupees] = useState(String(paiseToRupees(balanceDuePaise)));
-  const [method, setMethod] = useState<'cash' | 'bank_transfer' | 'upi' | 'cheque' | 'other'>(
-    'bank_transfer',
-  );
+}: RecordPaymentModalProps) {
+  const maxRupees = paiseToRupees(balanceDuePaise);
+
+  const schema = z.object({
+    amountRupees: z.coerce
+      .number()
+      .positive('Enter an amount greater than ₹0')
+      .max(maxRupees, `Cannot exceed balance due (${formatINR(balanceDuePaise)})`),
+    method: z.enum(['stripe', 'upi', 'bank_transfer', 'cash', 'cheque', 'other']),
+    reference: z.string().trim().max(80).optional(),
+  });
+
+  type FormValues = z.infer<typeof schema>;
+
+  const {
+    register,
+    handleSubmit,
+    reset,
+    formState: { errors },
+  } = useForm<FormValues>({
+    resolver: zodResolver(schema),
+    defaultValues: {
+      amountRupees: maxRupees,
+      method: 'bank_transfer',
+      reference: '',
+    },
+  });
 
   useEffect(() => {
     if (open) {
-      setAmountRupees(String(paiseToRupees(balanceDuePaise)));
+      reset({
+        amountRupees: maxRupees,
+        method: 'bank_transfer',
+        reference: '',
+      });
     }
-  }, [open, balanceDuePaise]);
+  }, [open, maxRupees, reset]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const paise = rupeesToPaise(Number(amountRupees));
-    await onSubmit({ amount: paise, method });
+  const handleFormSubmit = async (values: FormValues) => {
+    await onSubmit({
+      amount: rupeesToPaise(values.amountRupees),
+      method: values.method,
+      reference: values.reference,
+    });
   };
 
   return (
-    <Modal open={open} onClose={onClose} title="Record Manual Payment">
-      <form onSubmit={handleSubmit} className="space-y-4">
+    <GlassDialog
+      open={open}
+      onClose={onClose}
+      title="Record payment"
+      description={`Remaining balance due: ${formatINR(balanceDuePaise)}`}
+      size="sm"
+      footer={
+        <>
+          <GlassButton variant="ghost" onClick={onClose}>
+            Cancel
+          </GlassButton>
+          <GlassButton
+            variant="primary"
+            type="submit"
+            form="record-payment-form"
+            loading={isSaving}
+          >
+            Save payment
+          </GlassButton>
+        </>
+      }
+    >
+      <form id="record-payment-form" onSubmit={handleSubmit(handleFormSubmit)} className="space-y-4">
         {error ? (
-          <div className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</div>
+          <div
+            role="alert"
+            className="rounded-glass-sm border border-rosemuted-200 bg-rosemuted-50 px-3.5 py-2.5 text-xs font-medium text-rosemuted-700"
+          >
+            {error}
+          </div>
         ) : null}
 
-        <div className="rounded-lg bg-slate-50 px-4 py-3 text-sm text-slate-600">
-          Remaining balance due:{' '}
-          <span className="font-semibold text-slate-900">{formatINR(balanceDuePaise)}</span>
-        </div>
+        <GlassInput
+          label="Amount received (₹)"
+          type="number"
+          step="0.01"
+          className="tabular-money"
+          error={errors.amountRupees?.message}
+          {...register('amountRupees')}
+        />
 
-        <div>
-          <label className="block text-sm font-medium text-slate-700">Amount Received (₹)</label>
-          <input
-            type="number"
-            step="0.01"
-            min="0.01"
-            max={paiseToRupees(balanceDuePaise)}
-            required
-            value={amountRupees}
-            onChange={(e) => setAmountRupees(e.target.value)}
-            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-          />
-        </div>
+        <GlassSelect
+          label="Payment method"
+          options={METHOD_OPTIONS}
+          error={errors.method?.message}
+          {...register('method')}
+        />
 
-        <div>
-          <label className="block text-sm font-medium text-slate-700">Payment Method</label>
-          <select
-            value={method}
-            onChange={(e) => setMethod(e.target.value as typeof method)}
-            className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-          >
-            <option value="bank_transfer">Bank Transfer (NEFT / IMPS)</option>
-            <option value="upi">UPI</option>
-            <option value="cash">Cash</option>
-            <option value="cheque">Cheque</option>
-            <option value="other">Other</option>
-          </select>
-        </div>
-
-        <div className="flex justify-end gap-2 pt-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={isSaving}
-            className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
-          >
-            {isSaving ? 'Recording...' : 'Record Payment'}
-          </button>
-        </div>
+        <GlassInput
+          label="Reference / UTR (optional)"
+          placeholder="e.g. NEFT/HDFC20269921"
+          className="font-mono text-xs"
+          error={errors.reference?.message}
+          {...register('reference')}
+        />
       </form>
-    </Modal>
+    </GlassDialog>
   );
 }
