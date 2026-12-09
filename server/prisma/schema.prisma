@@ -1,0 +1,143 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum InvoiceStatus {
+  DRAFT
+  SENT
+  PARTIALLY_PAID
+  PAID
+  OVERDUE
+  VOID
+}
+
+enum Frequency {
+  WEEKLY
+  MONTHLY
+  QUARTERLY
+  YEARLY
+}
+
+model User {
+  id             String             @id @default(cuid())
+  email          String             @unique
+  passwordHash   String
+  name           String
+  businessName   String?
+  gstin          String?
+  address        String?
+  state          String?
+  logoUrl        String?
+  invoicePrefix  String             @default("INV")
+  nextInvoiceSeq Int                @default(1)
+  createdAt      DateTime           @default(now())
+  clients        Client[]
+  invoices       Invoice[]
+  recurring      RecurringInvoice[]
+}
+
+model Client {
+  id        String             @id @default(cuid())
+  userId    String
+  user      User               @relation(fields: [userId], references: [id])
+  name      String
+  email     String
+  gstin     String?
+  address   String?
+  state     String?
+  invoices  Invoice[]
+  recurring RecurringInvoice[]
+  createdAt DateTime           @default(now())
+
+  @@index([userId])
+}
+
+model Invoice {
+  id             String            @id @default(cuid())
+  userId         String
+  user           User              @relation(fields: [userId], references: [id])
+  clientId       String
+  client         Client            @relation(fields: [clientId], references: [id])
+  number         String
+  status         InvoiceStatus     @default(DRAFT)
+  issueDate      DateTime
+  dueDate        DateTime
+  currency       String            @default("inr")
+  subtotal       Int
+  discountTotal  Int               @default(0)
+  cgst           Int               @default(0)
+  sgst           Int               @default(0)
+  igst           Int               @default(0)
+  total          Int
+  amountPaid     Int               @default(0)
+  notes          String?
+  publicToken    String            @unique @default(cuid())
+  sentAt         DateTime?
+  paidAt         DateTime?
+  lastReminderAt DateTime?
+  recurringId    String?
+  recurring      RecurringInvoice? @relation(fields: [recurringId], references: [id])
+  items          InvoiceItem[]
+  payments       Payment[]
+  createdAt      DateTime          @default(now())
+
+  @@unique([userId, number])
+  @@index([userId, status])
+  @@index([clientId])
+}
+
+model InvoiceItem {
+  id          String  @id @default(cuid())
+  invoiceId   String
+  invoice     Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  description String
+  quantity    Int
+  rate        Int
+  discount    Int     @default(0)
+  gstRate     Int
+  taxable     Int
+  taxAmount   Int
+
+  @@index([invoiceId])
+}
+
+model Payment {
+  id                    String   @id @default(cuid())
+  invoiceId             String
+  invoice               Invoice  @relation(fields: [invoiceId], references: [id])
+  amount                Int
+  method                String   @default("stripe")
+  stripeSessionId       String?  @unique
+  stripePaymentIntentId String?  @unique
+  paidAt                DateTime @default(now())
+
+  @@index([invoiceId])
+}
+
+model RecurringInvoice {
+  id           String    @id @default(cuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id])
+  clientId     String
+  client       Client    @relation(fields: [clientId], references: [id])
+  frequency    Frequency
+  nextRunAt    DateTime
+  endsAt       DateTime?
+  active       Boolean   @default(true)
+  templateJson Json
+  invoices     Invoice[]
+
+  @@index([userId])
+  @@index([active, nextRunAt])
+}
+
+model StripeEvent {
+  id        String   @id
+  type      String
+  createdAt DateTime @default(now())
+}
