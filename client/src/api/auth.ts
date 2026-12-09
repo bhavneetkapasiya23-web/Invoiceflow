@@ -1,7 +1,29 @@
 import { User } from '../types';
 import { mockDb, mockDelay } from './mockDb';
 
-const SESSION_KEY = 'invoiceflow_mock_signed_out';
+const SESSION_KEY = 'invoiceflow_mock_signed_in';
+
+function setSignedIn(value: boolean) {
+  if (typeof window === 'undefined') return;
+  try {
+    if (value) {
+      window.sessionStorage.setItem(SESSION_KEY, '1');
+    } else {
+      window.sessionStorage.removeItem(SESSION_KEY);
+    }
+  } catch {
+    // storage unavailable; ignore
+  }
+}
+
+function isSignedIn(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.sessionStorage.getItem(SESSION_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 
 export interface AuthResponse {
   user: User;
@@ -17,9 +39,7 @@ export async function loginApi(payload: {
   if (!email || payload.password.length < 6) {
     throw new Error('Please enter a valid email and password (min 6 characters).');
   }
-  if (typeof window !== 'undefined') {
-    window.sessionStorage.removeItem(SESSION_KEY);
-  }
+  setSignedIn(true);
   if (email !== mockDb.user.email) {
     mockDb.user = {
       ...mockDb.user,
@@ -40,9 +60,7 @@ export async function registerApi(payload: {
   state?: string;
 }): Promise<AuthResponse> {
   await mockDelay(280);
-  if (typeof window !== 'undefined') {
-    window.sessionStorage.removeItem(SESSION_KEY);
-  }
+  setSignedIn(true);
   mockDb.user = {
     ...mockDb.user,
     name: payload.name.trim(),
@@ -58,8 +76,8 @@ export async function registerApi(payload: {
 
 export async function refreshApi(): Promise<AuthResponse> {
   await mockDelay(140);
-  if (typeof window !== 'undefined' && window.sessionStorage.getItem(SESSION_KEY) === '1') {
-    throw new Error('Session signed out');
+  if (!isSignedIn()) {
+    throw new Error('Not signed in');
   }
   return {
     user: { ...mockDb.user },
@@ -69,9 +87,7 @@ export async function refreshApi(): Promise<AuthResponse> {
 
 export async function logoutApi(): Promise<void> {
   await mockDelay(150);
-  if (typeof window !== 'undefined') {
-    window.sessionStorage.setItem(SESSION_KEY, '1');
-  }
+  setSignedIn(false);
 }
 
 export async function fetchMeApi(): Promise<User> {
