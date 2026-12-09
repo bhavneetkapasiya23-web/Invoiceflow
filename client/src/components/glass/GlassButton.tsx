@@ -52,6 +52,8 @@ export const GlassButton = React.forwardRef<HTMLButtonElement, GlassButtonProps>
   ) {
     const prefersReducedMotion = useReducedMotion();
     const isDisabled = Boolean(disabled || loading);
+    const variantClass = variantClasses[variant as GlassButtonVariant];
+    const sizeClass = sizeClasses[size as GlassButtonSize];
 
     return (
       <motion.button
@@ -61,7 +63,7 @@ export const GlassButton = React.forwardRef<HTMLButtonElement, GlassButtonProps>
         whileHover={isDisabled || prefersReducedMotion ? undefined : { scale: 1.02 }}
         whileTap={isDisabled || prefersReducedMotion ? undefined : { scale: 0.97 }}
         transition={GLASS_SPRING}
-        className={`inline-flex items-center justify-center font-semibold whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-600 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 ${variantClasses[variant]} ${sizeClasses[size]} ${fullWidth ? 'w-full' : ''} ${className}`}
+        className={`inline-flex items-center justify-center font-semibold whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-600 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 ${variantClass} ${sizeClass} ${fullWidth ? 'w-full' : ''} ${className}`}
         {...rest}
       >
         {loading ? (
